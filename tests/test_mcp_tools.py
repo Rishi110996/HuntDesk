@@ -6,7 +6,7 @@ def test_mcp_server_creates():
     """MCPServer instance is created successfully."""
     from backend.mcp.server import mcp
     assert mcp is not None
-    assert mcp.name == "ThreatDesk"
+    assert mcp.name == "HuntDesk"
 
 
 def _get_tool_list():

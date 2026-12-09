@@ -1,38 +1,42 @@
-"""ThreatDesk MCP Server — entry point.
+"""HuntDesk MCP Server — entry point.
 
 Registers all tools and starts the server.
 Can run via SSE (for OpenWebUI) or stdio (for local testing).
 
 Usage:
-    # SSE mode (for OpenWebUI integration)
-    python -m backend.mcp.server
-
-    # Stdio mode (for testing with MCP Inspector)
-    python -m backend.mcp.server --stdio
+    python -m backend.mcp           # SSE mode (for OpenWebUI)
+    python -m backend.mcp --stdio   # stdio mode (for testing)
 """
 from __future__ import annotations
 import sys
 import logging
-from mcp.server.mcpserver import MCPServer
+
+# Support both MCP v1.x (FastMCP) and v2.x (MCPServer)
+_MCP_V2 = False
+try:
+    from mcp.server.fastmcp import FastMCP as _MCPServer  # v1.x
+except ImportError:
+    from mcp.server.mcpserver import MCPServer as _MCPServer  # v2.x
+    _MCP_V2 = True
 
 logging.basicConfig(level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s — %(message)s")
-logger = logging.getLogger("threatdesk.mcp")
+logger = logging.getLogger("huntdesk.mcp")
 
-# Create the MCP server instance
-mcp = MCPServer(
-    name="ThreatDesk",
-    version="0.1.0",
-    description=(
-        "ThreatDesk — LLM-assisted malware intelligence and hunting platform. "
-        "Tools for blog processing, IOC extraction, VirusTotal, MalwareBazaar, "
-        "URLhaus, ThreatFox, urlscan, Hybrid Analysis, AndroAI analysis, "
-        "enrichment, sample acquisition, and database queries."
-    ),
+_DESC = (
+    "HuntDesk — LLM-assisted malware intelligence and hunting platform. "
+    "Tools for blog processing, IOC extraction, VirusTotal, MalwareBazaar, "
+    "URLhaus, ThreatFox, urlscan, Hybrid Analysis, AndroAI analysis, "
+    "enrichment, sample acquisition, and database queries."
 )
 
+# Create the MCP server instance — API differs between v1 and v2
+if _MCP_V2:
+    mcp = _MCPServer(name="HuntDesk", description=_DESC)
+else:
+    mcp = _MCPServer(name="HuntDesk", instructions=_DESC)
+
 # ── Register all tool modules ─────────────────────────────────────────────────
-# Each module registers its tools on import by calling mcp.tool()
 from backend.mcp.tools import blog_tools       # noqa: E402, F401
 from backend.mcp.tools import vt_tools          # noqa: E402, F401
 from backend.mcp.tools import enrichment_tools  # noqa: E402, F401
@@ -47,22 +51,19 @@ def main():
     from backend.core.config import settings
     from backend.core.database import init_db
 
-    # Initialise database
     settings.ensure_directories()
     init_db()
-    logger.info("ThreatDesk MCP Server starting...")
+    logger.info("HuntDesk MCP Server starting...")
     logger.info("Config: %s", settings.summary())
 
     if "--stdio" in sys.argv:
         logger.info("Running in stdio mode")
-        import asyncio
-        asyncio.run(mcp.run_stdio_async())
+        mcp.run(transport="stdio")
     else:
         host = settings.mcp_server_host
         port = settings.mcp_server_port
         logger.info("Running SSE on %s:%d", host, port)
-        import asyncio
-        asyncio.run(mcp.run_sse_async(host=host, port=port))
+        mcp.run(transport="sse", host=host, port=port)
 
 
 if __name__ == "__main__":

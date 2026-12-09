@@ -79,35 +79,19 @@ def main():
 
     else:
         # Default: Streamable HTTP stateless — native OpenWebUI support.
-        # We drive uvicorn directly (instead of mcp.run) so we can set
-        # timeout_keep_alive=0, which fixes the "empty reply" issue when
-        # OpenWebUI runs in Docker on Windows connecting to this Ubuntu server.
-        # Docker's HTTP client gets confused by keep-alive connections across
-        # the Windows→Ubuntu NAT boundary — disabling keep-alive makes every
-        # request fully self-contained and solves the empty reply problem.
-        import uvicorn
-        import anyio
-
+        # When OpenWebUI runs on the same Ubuntu server (native or Docker with
+        # --network host), use: http://localhost:8765/mcp
+        # If OpenWebUI runs in Docker on Ubuntu: http://172.17.0.1:8765/mcp
         logger.info(
-            "Running Streamable HTTP (stateless, no keep-alive) on %s:%d  →  http://<host>:%d/mcp",
-            settings.mcp_server_host, settings.mcp_server_port, settings.mcp_server_port,
+            "Running Streamable HTTP (stateless) on %s:%d",
+            settings.mcp_server_host, settings.mcp_server_port,
         )
-
-        starlette_app = mcp.streamable_http_app()
-
-        config = uvicorn.Config(
-            starlette_app,
-            host=settings.mcp_server_host,
-            port=settings.mcp_server_port,
-            log_level="info",
-            # Disable keep-alive — each request gets its own connection.
-            # Fixes Docker/NAT "empty reply" issue on Windows host → Ubuntu server.
-            timeout_keep_alive=0,
-            # h2 disabled — plain HTTP/1.1 only, most compatible with Docker
-            http="h11",
+        logger.info(
+            "OpenWebUI MCP URL: http://localhost:%d/mcp  "
+            "(or http://172.17.0.1:%d/mcp if OpenWebUI is in Docker on this machine)",
+            settings.mcp_server_port, settings.mcp_server_port,
         )
-        server = uvicorn.Server(config)
-        anyio.run(server.serve)
+        mcp.run(transport="streamable-http")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,47 @@
+services:
+
+  # ── OpenWebUI ─────────────────────────────────────────────────────────────
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: openwebui
+    ports:
+      - "3000:8080"
+    volumes:
+      - open-webui-data:/app/backend/data
+    environment:
+      - WEBUI_SECRET_KEY=change-me-in-production
+    restart: unless-stopped
+    networks:
+      - huntdesk-net
+    depends_on:
+      - huntdesk-mcp
+
+  # ── HuntDesk MCP Server ───────────────────────────────────────────────────
+  # Runs in the same Docker network as OpenWebUI.
+  # OpenWebUI connects to it via: http://huntdesk-mcp:8765/mcp
+  huntdesk-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: huntdesk-mcp
+    # NOTE: Do NOT expose this port publicly — only OpenWebUI needs it.
+    # Remove the ports section below if you don't need direct access.
+    ports:
+      - "8765:8765"
+    env_file:
+      - .env
+    volumes:
+      # Mount the Ubuntu server storage paths into the container.
+      # Adjust these to match your actual Ubuntu paths if running on Linux.
+      - huntdesk-data:/mnt/ext_storage2/threatdesk
+    restart: unless-stopped
+    networks:
+      - huntdesk-net
+
+networks:
+  huntdesk-net:
+    driver: bridge
+
+volumes:
+  open-webui-data:
+  huntdesk-data:

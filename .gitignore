@@ -26,6 +26,8 @@ htmlcov/
 
 # ── Databases (never commit live DBs) ─────────
 *.sqlite
+# Keep docker-compose.override.yml out of git (local overrides)
+docker-compose.override.yml
 *.sqlite-shm
 *.sqlite-wal
 *.db

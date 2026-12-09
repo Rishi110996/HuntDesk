@@ -44,15 +44,56 @@ def get_sample_from_ledger(sha256: str) -> dict[str, Any] | None:
 
 
 def get_sample_status(sha256: str) -> str | None:
-    """Return sample_cache status: 'done'|'in_progress'|'failed'|'corrupt'|None"""
+    """Return analysis status for a sample: 'done'|'in_progress'|'failed'|'corrupt'|None.
+
+    Checks both analyzed_samples (primary) and sample_cache (batch queue).
+    Handles schema differences between AndroAI versions gracefully.
+    """
     sha256 = sha256.strip().lower()
     try:
         conn = _connect_readonly(settings.androai_ledger_db)
+
+        # Primary: check analyzed_samples — if a row exists with a verdict, it's done
         row = conn.execute(
-            "SELECT status FROM sample_cache WHERE LOWER(sha256) = ? LIMIT 1", (sha256,)
+            "SELECT verdict FROM analyzed_samples WHERE LOWER(sha256) = ? LIMIT 1",
+            (sha256,)
         ).fetchone()
-        conn.close()
-        return row["status"] if row else None
+        if row:
+            conn.close()
+            # Has a verdict entry = analysis completed
+            return "done"
+
+        # Secondary: check sample_cache with dynamic column detection
+        # (column name varies between AndroAI versions: 'status', 'sample_status', etc.)
+        try:
+            cols_rows = conn.execute(
+                "PRAGMA table_info(sample_cache)"
+            ).fetchall()
+            col_names = [c[1] for c in cols_rows]  # column index 1 = name
+
+            if "status" in col_names:
+                status_col = "status"
+            elif "sample_status" in col_names:
+                status_col = "sample_status"
+            else:
+                # No recognisable status column — fall back to verdict check only
+                conn.close()
+                return None
+
+            cache_row = conn.execute(
+                f"SELECT {status_col} FROM sample_cache WHERE LOWER(sha256) = ? LIMIT 1",
+                (sha256,)
+            ).fetchone()
+            conn.close()
+            return cache_row[status_col] if cache_row else None
+
+        except Exception:
+            conn.close()
+            return None
+
+    except FileNotFoundError:
+        logger.warning("[AndroAI] Ledger DB not found — skipping status lookup.")
+        return None
     except Exception as exc:
         logger.error("[AndroAI] Status lookup failed for %s: %s", sha256[:12], exc)
         return None
@@ -95,20 +136,59 @@ def search_ledger_by_family(family: str, limit: int = 100) -> list[dict]:
 
 
 def get_yara_rules_for_sample(sha256: str) -> list[dict]:
-    """Return YARA rules generated for a specific sample SHA-256."""
+    """Return YARA rules generated for a specific sample SHA-256.
+
+    The yara_rules table does not have a sha256 column — rules are linked
+    by rule_name which contains the first 8 chars of the sample hash
+    (e.g. Android_Trojan_Anubis_11dcb13f_20261209.yara).
+    Also searches rule_file_path for the hash prefix.
+    """
     sha256 = sha256.strip().lower()
+    hash_prefix = sha256[:8]
     try:
         conn = _connect_readonly(settings.androai_yara_registry_db)
+
+        # Get actual columns to avoid schema mismatch errors
+        col_info = conn.execute("PRAGMA table_info(yara_rules)").fetchall()
+        col_names = {c[1] for c in col_info}
+
+        # Build a safe query using only columns we know exist
         rows = conn.execute(
-            "SELECT * FROM yara_rules WHERE LOWER(sha256) = ? "
-            "OR rule_name LIKE ? ORDER BY created_at DESC",
-            (sha256, f"%{sha256[:8]}%")
+            "SELECT * FROM yara_rules WHERE rule_name LIKE ? "
+            "OR rule_file_path LIKE ? ORDER BY created_at DESC",
+            (f"%{hash_prefix}%", f"%{hash_prefix}%")
         ).fetchall()
+        result = [dict(r) for r in rows]
         conn.close()
-        return [dict(r) for r in rows]
+
+    except FileNotFoundError:
+        logger.warning("[AndroAI YARA] Registry DB not found — scanning disk only.")
+        result = []
     except Exception as exc:
         logger.error("[AndroAI YARA] Rule lookup failed for %s: %s", sha256[:12], exc)
-        return []
+        result = []
+
+    # Always scan yara directory on disk — catches rules not yet in the registry
+    # (or when registry DB is unavailable)
+    yara_dir = settings.androai_yara_dir
+    if yara_dir.exists():
+        from pathlib import Path
+        seen_names = {r.get("rule_name", "") for r in result}
+        for f in yara_dir.glob(f"*{hash_prefix}*.yara"):
+            if f.stem not in seen_names:
+                try:
+                    result.append({
+                        "rule_name": f.stem,
+                        "rule_file_path": str(f),
+                        "rule_text": f.read_text(encoding="utf-8"),
+                        "family": "",
+                        "status": "found_on_disk",
+                        "created_at": "",
+                    })
+                except Exception:
+                    pass
+
+    return result
 
 
 def get_yara_rules_for_family(family: str, status: str = "approved") -> list[dict]:

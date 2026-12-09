@@ -16,22 +16,54 @@ logger = logging.getLogger(__name__)
 async def poll_until_complete(
     sha256: str, *, timeout_secs: float = 3600, poll_interval: float = 30,
 ) -> AnalysisResult:
-    """Poll AndroAI's ledger until analysis completes or times out."""
+    """Poll AndroAI's ledger until analysis completes or times out.
+
+    Stops immediately if the AndroAI process has already exited (detected via
+    _active set). This prevents infinite loops when AndroAI fails at startup
+    (e.g. all LLM keys failed pre-flight check).
+    """
+    from backend.services.androai.adapter import _active
+
     sha256 = sha256.strip().lower()
     elapsed = 0.0
     logger.info("[AndroAI Poll] Waiting for %s (timeout=%ds)", sha256[:16], timeout_secs)
+
     while elapsed < timeout_secs:
+        # Check ledger first
         status = ledger_reader.get_sample_status(sha256)
         if status == "done":
             logger.info("[AndroAI Poll] ✓ %s complete after %.0fs", sha256[:16], elapsed)
             return await fetch_result(sha256)
         if status in ("corrupt", "failed"):
             return AnalysisResult(sha256=sha256, status=status,
-                                  error=f"AndroAI status: {status}")
+                                  error=f"AndroAI marked sample as: {status}")
+
+        # If the process already exited (removed from _active) and ledger has
+        # no entry yet, the process failed before it could record anything.
+        if sha256 not in _active and elapsed > 0:
+            # Give it one more ledger check in case of a race condition
+            final_status = ledger_reader.get_sample_status(sha256)
+            if final_status == "done":
+                return await fetch_result(sha256)
+            # Process exited without writing to ledger — it failed at startup.
+            # Common cause: all LLM API keys failed pre-flight check.
+            error_msg = (
+                "AndroAI process exited without completing analysis. "
+                "Most likely cause: LLM API keys failed pre-flight check "
+                "(budget exhausted or authentication error). "
+                "Check AndroAI config.json — verify api_key_zllama / llm_api_keys "
+                "are valid and have remaining budget. "
+                "You can update the keys and resubmit."
+            )
+            logger.error("[AndroAI Poll] ✗ %s — process exited early: %s",
+                         sha256[:16], error_msg)
+            return AnalysisResult(sha256=sha256, status="failed", error=error_msg)
+
         await asyncio.sleep(poll_interval)
         elapsed += poll_interval
+
     return AnalysisResult(sha256=sha256, status="timeout",
-                          error=f"Timed out after {timeout_secs}s")
+                          error=f"Analysis timed out after {timeout_secs}s")
 
 
 async def fetch_result(sha256: str) -> AnalysisResult:
@@ -94,23 +126,27 @@ def _find_verdict_json(sha256: str, report_path: str) -> dict | None:
 
 
 def _find_yara_rules(sha256: str) -> list[dict]:
-    """Find YARA rules generated for this sample."""
+    """Find YARA rules generated for this sample.
+
+    get_yara_rules_for_sample already searches both the registry DB and
+    the yara directory on disk — no need to duplicate that logic here.
+    """
     rules: list[dict] = []
     db_rules = ledger_reader.get_yara_rules_for_sample(sha256)
     for rule in db_rules:
-        fp = rule.get("rule_file_path") or rule.get("file_path")
-        text = ledger_reader.read_yara_rule_file(fp) if fp else None
-        rules.append({"rule_name": rule.get("rule_name",""), "family": rule.get("family",""),
-                       "status": rule.get("status",""), "rule_text": text or rule.get("rule_text",""),
-                       "file_path": fp or ""})
-    if not rules and settings.androai_yara_dir.exists():
-        for f in settings.androai_yara_dir.glob(f"*{sha256[:8]}*.yara"):
-            try:
-                rules.append({"rule_name": f.stem, "file_path": str(f),
-                               "rule_text": f.read_text(encoding="utf-8"),
-                               "family": "", "status": "found_on_disk"})
-            except Exception:
-                pass
+        # rule_file_path is the column name in AndroAI's yara_rules table
+        fp = rule.get("rule_file_path") or rule.get("file_path") or ""
+        # rule_text may already be populated (found_on_disk) or needs reading from file
+        rule_text = rule.get("rule_text") or ""
+        if not rule_text and fp:
+            rule_text = ledger_reader.read_yara_rule_file(fp) or ""
+        rules.append({
+            "rule_name": rule.get("rule_name", ""),
+            "family": rule.get("family", ""),
+            "status": rule.get("status", ""),
+            "rule_text": rule_text,
+            "file_path": fp,
+        })
     return rules
 
 

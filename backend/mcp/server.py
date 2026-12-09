@@ -41,6 +41,10 @@ def _create_server() -> _MCPServer:
         return _MCPServer(
             name="HuntDesk", instructions=_DESC,
             host=settings.mcp_server_host, port=settings.mcp_server_port,
+            # stateless_http=True: each tool call is a self-contained POST→JSON.
+            # No persistent SSE sessions needed. Required for OpenWebUI in Docker
+            # behind NAT. Zero quality difference — results are identical.
+            stateless_http=True,
         )
 
 mcp = _create_server()

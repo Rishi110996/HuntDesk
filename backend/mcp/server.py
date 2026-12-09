@@ -1,11 +1,12 @@
 """HuntDesk MCP Server — entry point.
 
 Registers all tools and starts the server.
-Can run via SSE (for OpenWebUI) or stdio (for local testing).
+Default transport is Streamable HTTP (native OpenWebUI support).
 
 Usage:
-    python -m backend.mcp           # SSE mode (for OpenWebUI)
-    python -m backend.mcp --stdio   # stdio mode (for testing)
+    python -m backend.mcp                   # Streamable HTTP (default, for OpenWebUI)
+    python -m backend.mcp --sse             # SSE transport
+    python -m backend.mcp --stdio           # stdio (for local testing / MCP Inspector)
 """
 from __future__ import annotations
 import sys
@@ -67,9 +68,16 @@ def main():
     if "--stdio" in sys.argv:
         logger.info("Running in stdio mode")
         mcp.run(transport="stdio")
-    else:
+    elif "--sse" in sys.argv:
         logger.info("Running SSE on %s:%d", settings.mcp_server_host, settings.mcp_server_port)
         mcp.run(transport="sse")
+    else:
+        # Default: Streamable HTTP — native OpenWebUI support
+        logger.info(
+            "Running Streamable HTTP on %s:%d (OpenWebUI native)",
+            settings.mcp_server_host, settings.mcp_server_port,
+        )
+        mcp.run(transport="streamable-http")
 
 
 if __name__ == "__main__":

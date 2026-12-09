@@ -1,6 +1,8 @@
 """MCP tools for AndroAI analysis integration."""
 from __future__ import annotations
+from mcp.server.fastmcp import Context
 from backend.mcp.server import mcp
+from backend.mcp.progress import progress, emit, warn
 
 
 @mcp.tool(
@@ -17,10 +19,16 @@ async def submit_to_androai(
     pipeline_source: str = "threatdesk",
     generate_rules: bool = True,
     vt_enrich: bool = True,
+    ctx: Context = None,
 ) -> dict:
+    await emit(ctx, f"🔬 Submitting sample to AndroAI: {sample_path}")
     from backend.services.androai.adapter import submit_sample
     r = await submit_sample(sample_path, pipeline_source=pipeline_source,
                              generate_rules=generate_rules, vt_enrich=vt_enrich)
+    if r.ok:
+        await emit(ctx, f"✅ Submitted {r.sha256[:16]} — use wait_for_analysis to get results")
+    else:
+        await warn(ctx, f"❌ Submission failed: {r.error}")
     return {"ok": r.ok, "sha256": r.sha256, "staging_dir": r.staging_dir,
             "report_dir": r.report_dir, "error": r.error}
 
@@ -62,11 +70,42 @@ async def get_analysis_report(sha256: str) -> dict:
 )
 async def wait_for_analysis(
     sha256: str, timeout_secs: float = 3600, poll_interval: float = 30,
+    ctx: Context = None,
 ) -> dict:
-    from backend.services.androai.result_fetcher import poll_until_complete
-    r = await poll_until_complete(sha256.strip(), timeout_secs=timeout_secs,
-                                   poll_interval=poll_interval)
-    return r.to_dict()
+    await emit(ctx, f"⏳ Waiting for AndroAI analysis of {sha256[:16]}... "
+                    f"(checking every {int(poll_interval)}s, timeout {int(timeout_secs/60)}min)")
+
+    # Wrap poll_until_complete to emit status updates
+    from backend.services.androai import ledger_reader
+    from backend.services.androai.result_fetcher import poll_until_complete, fetch_result
+    from backend.services.androai.adapter import _active
+    import asyncio
+
+    sha = sha256.strip().lower()
+    elapsed = 0.0
+    while elapsed < timeout_secs:
+        status = ledger_reader.get_sample_status(sha)
+        if status == "done":
+            await emit(ctx, f"✅ Analysis complete after {int(elapsed/60)}min!")
+            r = await fetch_result(sha)
+            await emit(ctx, f"  Verdict: {r.verdict} | Risk: {r.risk_score}/100 | "
+                           f"Family: {r.family} | YARA: {len(r.yara_rules)}")
+            return r.to_dict()
+        if status in ("corrupt", "failed"):
+            await warn(ctx, f"⚠️  AndroAI marked sample as: {status}")
+            return {"sha256": sha, "status": status, "error": f"AndroAI: {status}"}
+        if sha not in _active and elapsed > 0:
+            await warn(ctx, "⚠️  AndroAI process exited early — LLM keys may need updating")
+            return {"sha256": sha, "status": "failed",
+                    "error": "AndroAI exited without completing. Check LLM keys in config.json."}
+        mins = int(elapsed / 60)
+        await emit(ctx, f"  ⏳ Still running... ({mins}min elapsed)")
+        await asyncio.sleep(poll_interval)
+        elapsed += poll_interval
+
+    await warn(ctx, f"⚠️  Timed out after {int(timeout_secs/60)} minutes")
+    return {"sha256": sha, "status": "timeout",
+            "error": f"Timed out after {int(timeout_secs/60)}min"}
 
 
 @mcp.tool(

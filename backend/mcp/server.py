@@ -31,10 +31,18 @@ _DESC = (
 )
 
 # Create the MCP server instance — API differs between v1 and v2
-if _MCP_V2:
-    mcp = _MCPServer(name="HuntDesk", description=_DESC)
-else:
-    mcp = _MCPServer(name="HuntDesk", instructions=_DESC)
+# v1.x FastMCP takes host/port at init; v2.x MCPServer takes them at run time.
+def _create_server() -> _MCPServer:
+    from backend.core.config import settings
+    if _MCP_V2:
+        return _MCPServer(name="HuntDesk", description=_DESC)
+    else:
+        return _MCPServer(
+            name="HuntDesk", instructions=_DESC,
+            host=settings.mcp_server_host, port=settings.mcp_server_port,
+        )
+
+mcp = _create_server()
 
 # ── Register all tool modules ─────────────────────────────────────────────────
 from backend.mcp.tools import blog_tools       # noqa: E402, F401
@@ -60,10 +68,8 @@ def main():
         logger.info("Running in stdio mode")
         mcp.run(transport="stdio")
     else:
-        host = settings.mcp_server_host
-        port = settings.mcp_server_port
-        logger.info("Running SSE on %s:%d", host, port)
-        mcp.run(transport="sse", host=host, port=port)
+        logger.info("Running SSE on %s:%d", settings.mcp_server_host, settings.mcp_server_port)
+        mcp.run(transport="sse")
 
 
 if __name__ == "__main__":

@@ -72,16 +72,42 @@ def main():
     if "--stdio" in sys.argv:
         logger.info("Running in stdio mode")
         mcp.run(transport="stdio")
+
     elif "--sse" in sys.argv:
         logger.info("Running SSE on %s:%d", settings.mcp_server_host, settings.mcp_server_port)
         mcp.run(transport="sse")
+
     else:
-        # Default: Streamable HTTP — native OpenWebUI support
+        # Default: Streamable HTTP stateless — native OpenWebUI support.
+        # We drive uvicorn directly (instead of mcp.run) so we can set
+        # timeout_keep_alive=0, which fixes the "empty reply" issue when
+        # OpenWebUI runs in Docker on Windows connecting to this Ubuntu server.
+        # Docker's HTTP client gets confused by keep-alive connections across
+        # the Windows→Ubuntu NAT boundary — disabling keep-alive makes every
+        # request fully self-contained and solves the empty reply problem.
+        import uvicorn
+        import anyio
+
         logger.info(
-            "Running Streamable HTTP on %s:%d (OpenWebUI native)",
-            settings.mcp_server_host, settings.mcp_server_port,
+            "Running Streamable HTTP (stateless, no keep-alive) on %s:%d  →  http://<host>:%d/mcp",
+            settings.mcp_server_host, settings.mcp_server_port, settings.mcp_server_port,
         )
-        mcp.run(transport="streamable-http")
+
+        starlette_app = mcp.streamable_http_app()
+
+        config = uvicorn.Config(
+            starlette_app,
+            host=settings.mcp_server_host,
+            port=settings.mcp_server_port,
+            log_level="info",
+            # Disable keep-alive — each request gets its own connection.
+            # Fixes Docker/NAT "empty reply" issue on Windows host → Ubuntu server.
+            timeout_keep_alive=0,
+            # h2 disabled — plain HTTP/1.1 only, most compatible with Docker
+            http="h11",
+        )
+        server = uvicorn.Server(config)
+        anyio.run(server.serve)
 
 
 if __name__ == "__main__":

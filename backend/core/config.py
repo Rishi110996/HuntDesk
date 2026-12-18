@@ -102,6 +102,25 @@ class Settings(BaseSettings):
     urlscan_api_key: str = ""
     hybrid_analysis_api_key: str = ""
 
+    # ZFabric / Avalor — Zscaler production log queries
+    zfabric_private_key_path: str = ""
+    zfabric_kid: str = ""
+    zfabric_client_id: str = ""
+    zfabric_audience_jwt: str = "https://sso.zslogin.net"
+    zfabric_token_url: str = "https://sso.zslogin.net/oauth2/v1/token"
+    zfabric_audience_token: str = "fabric.app.avalor.io"
+    zfabric_scopes: str = "zfabric.passthrough.read zfabric.global.read zfabric.named_queries.sigeffic"
+    zfabric_graphql_url: str = "https://api.us01.app.avalor.io/api/graphql"
+    zfabric_graphql_name: str = "querySql"
+    zfabric_authority: str = "app.avalor.io"
+    zfabric_origin: str = "SIGEFFIC"
+    zfabric_verify_tls: bool = True
+    zfabric_timeout: int = 120
+
+    @property
+    def zfabric_configured(self) -> bool:
+        return bool(self.zfabric_private_key_path and self.zfabric_kid and self.zfabric_client_id)
+
     # Research focus — the LLM uses this as its area of expertise.
     # The platform is fully generic, but the LLM tailors its extraction
     # and analysis to this domain. Change to "iot_linux" / "windows" / "generic"

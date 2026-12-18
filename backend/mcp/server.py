@@ -57,6 +57,7 @@ from backend.mcp.tools import sample_tools      # noqa: E402, F401
 from backend.mcp.tools import androai_tools     # noqa: E402, F401
 from backend.mcp.tools import db_tools          # noqa: E402, F401
 from backend.mcp.tools import workflow_tools    # noqa: E402, F401
+from backend.mcp.tools import zfabric_tools     # noqa: E402, F401
 
 
 def main():

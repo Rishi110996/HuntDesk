@@ -67,11 +67,26 @@ async def acquire_sample(sha256: str) -> AcquiredSample:
         return AcquiredSample(sha256=sha256, source="", file_path="", file_size=0,
                               error=f"Disk limit reached ({settings.acquisition_max_disk_gb}GB)")
 
-    # Try sources in order
+    # Try VT CLI first (most reliable for VT downloads — handles redirects natively)
+    if settings.vt_cli_path and settings.vt_configured:
+        try:
+            from backend.services.providers.vt_downloader import vt_cli_available, vt_bulk_download
+            if await vt_cli_available():
+                logger.info("[Acquire] Trying VT CLI for %s", sha256[:16])
+                result = await vt_bulk_download([sha256])
+                if result.files:
+                    f = result.files[0]
+                    logger.info("[Acquire] ✓ %s from vt_cli (%d bytes)", sha256[:16], f["file_size"])
+                    return AcquiredSample(sha256=sha256, source="vt_cli",
+                                          file_path=f["file_path"], file_size=f["file_size"])
+        except Exception as e:
+            logger.debug("[Acquire] VT CLI failed: %s", e)
+
+    # Try API sources in order
     sources = []
 
     if settings.vt_configured:
-        sources.append(("virustotal", _try_vt))
+        sources.append(("virustotal_api", _try_vt))
     if settings.abusech_configured:
         sources.append(("malwarebazaar", _try_mb))
         sources.append(("urlhaus", _try_uh))

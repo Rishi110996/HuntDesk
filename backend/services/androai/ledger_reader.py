@@ -99,18 +99,32 @@ def get_sample_status(sha256: str) -> str | None:
         return None
 
 
+def _order_col(conn) -> str:
+    """Find the best column for ORDER BY in analyzed_samples.
+    Returns 'completed_at', 'modified_date', or 'rowid' — whichever exists."""
+    try:
+        cols = {c[1] for c in conn.execute("PRAGMA table_info(analyzed_samples)").fetchall()}
+        for candidate in ("completed_at", "modified_date", "created_date", "timestamp"):
+            if candidate in cols:
+                return candidate
+    except Exception:
+        pass
+    return "rowid"
+
+
 def list_recent_samples(limit: int = 50, pipeline_source: str | None = None) -> list[dict]:
     """Return recently analysed samples. Optionally filter by pipeline_source."""
     try:
         conn = _connect_readonly(settings.androai_ledger_db)
+        order = _order_col(conn)
         if pipeline_source:
             rows = conn.execute(
-                "SELECT * FROM analyzed_samples WHERE pipeline_source = ? "
-                "ORDER BY completed_at DESC LIMIT ?", (pipeline_source, limit)
+                f"SELECT * FROM analyzed_samples WHERE pipeline_source = ? "
+                f"ORDER BY {order} DESC LIMIT ?", (pipeline_source, limit)
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM analyzed_samples ORDER BY completed_at DESC LIMIT ?", (limit,)
+                f"SELECT * FROM analyzed_samples ORDER BY {order} DESC LIMIT ?", (limit,)
             ).fetchall()
         conn.close()
         return [dict(r) for r in rows]
@@ -123,9 +137,10 @@ def search_ledger_by_family(family: str, limit: int = 100) -> list[dict]:
     """Find all samples matching a malware family name."""
     try:
         conn = _connect_readonly(settings.androai_ledger_db)
+        order = _order_col(conn)
         rows = conn.execute(
-            "SELECT * FROM analyzed_samples WHERE LOWER(family) LIKE ? "
-            "ORDER BY completed_at DESC LIMIT ?",
+            f"SELECT * FROM analyzed_samples WHERE LOWER(family) LIKE ? "
+            f"ORDER BY {order} DESC LIMIT ?",
             (f"%{family.lower()}%", limit)
         ).fetchall()
         conn.close()

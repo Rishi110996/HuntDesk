@@ -65,12 +65,26 @@ async def get_parsed_report(h: str) -> VTFileReport | None:
     return None if "error" in d else VTFileReport.from_api(d)
 
 async def download_file(h: str) -> tuple[bytes | None, str | None]:
+    """Download a file from VT. Follows 302 redirects to the CDN."""
     if not _ok(): return None, "VT not configured"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120,connect=10)) as c:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(120, connect=10),
+            follow_redirects=True,
+            max_redirects=5,
+        ) as c:
             r = await c.get(f"{_BASE}/files/{h}/download", headers=_h())
             if r.status_code == 404: return None, "not_found"
-            r.raise_for_status(); return r.content, None
+            r.raise_for_status()
+            if len(r.content) < 100:
+                # VT may return a small JSON error body instead of the file
+                try:
+                    err = r.json()
+                    return None, f"VT error: {err.get('error', {}).get('message', str(err))}"
+                except Exception:
+                    pass
+            logger.info("[VT] Downloaded %s (%d bytes)", h[:16], len(r.content))
+            return r.content, None
     except Exception as e: return None, str(e)
 
 async def get_file_behaviour(h: str) -> dict[str, Any]:

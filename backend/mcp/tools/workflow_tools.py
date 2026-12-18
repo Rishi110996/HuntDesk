@@ -5,7 +5,10 @@ FastMCP injects it automatically — it streams real-time progress messages
 back to OpenWebUI so the user sees what's happening instead of a spinner.
 """
 from __future__ import annotations
-from mcp.server.fastmcp import Context
+try:
+    from mcp.server.fastmcp import Context
+except ImportError:
+    from mcp.server.mcpserver import Context
 from backend.mcp.server import mcp
 from backend.mcp.progress import progress, emit, warn
 

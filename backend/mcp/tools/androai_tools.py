@@ -1,6 +1,9 @@
 """MCP tools for AndroAI analysis integration."""
 from __future__ import annotations
-from mcp.server.fastmcp import Context
+try:
+    from mcp.server.fastmcp import Context
+except ImportError:
+    from mcp.server.mcpserver import Context
 from backend.mcp.server import mcp
 from backend.mcp.progress import progress, emit, warn
 
